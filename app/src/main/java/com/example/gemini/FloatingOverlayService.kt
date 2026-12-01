@@ -50,6 +50,12 @@ class FloatingOverlayService : Service() {
     private val colStroke = Color.parseColor("#33FFFFFF")
     private val colText = Color.parseColor("#F2F2F7")
     private val colMuted = Color.parseColor("#9A9AAE")
+    private val colError = Color.parseColor("#FF8A8A")
+
+    private var sx = 0
+    private var sy = 0
+    private var tx = 0f
+    private var ty = 0f
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -352,12 +358,6 @@ class FloatingOverlayService : Service() {
         chatView = root
     }
 
-    // Variabel untuk geser jendela lewat header
-    private var sx = 0
-    private var sy = 0
-    private var tx = 0f
-    private var ty = 0f
-
     private fun makeChip(label: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = label
@@ -412,11 +412,15 @@ class FloatingOverlayService : Service() {
         val key = apiKey()
         if (key.isEmpty()) {
             addBubble("API Key belum diisi. Buka aplikasi dan simpan key dulu.", false)
-                .setTextColor(Color.parseColor("#FF8A8A"))
+                .setTextColor(colError)
             return
         }
         input.setText("")
         addBubble(prompt, true)
+        runPrompt(key, prompt)
+    }
+
+    private fun runPrompt(key: String, prompt: String) {
         val aiBubble = addBubble("…", false)
         val sb = StringBuilder()
 
@@ -439,11 +443,22 @@ class FloatingOverlayService : Service() {
             onError = { msg ->
                 ui.post {
                     aiBubble.text = "⚠ $msg"
-                    aiBubble.setTextColor(Color.parseColor("#FF8A8A"))
+                    aiBubble.setTextColor(colError)
+                    addRetryChip(key, prompt)
                     scrollDown()
                 }
             }
         )
+    }
+
+    private fun addRetryChip(key: String, prompt: String) {
+        val chip = makeChip("🔄 Coba lagi") {}
+        chip.setOnClickListener {
+            msgBox.removeView(chip)
+            runPrompt(key, prompt)
+        }
+        msgBox.addView(chip)
+        scrollDown()
     }
 
     override fun onDestroy() {
