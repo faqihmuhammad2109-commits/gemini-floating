@@ -2,6 +2,7 @@ package com.example.gemini
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -9,10 +10,13 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
+
+    private fun prefs() = getSharedPreferences("gemini_prefs", Context.MODE_PRIVATE)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,7 +29,7 @@ class MainActivity : Activity() {
         }
 
         val info = TextView(this).apply {
-            text = "Gemini Floating\n\n1. Beri izin overlay\n2. Jalankan bubble\n3. Double-tap bubble untuk membuka jendela"
+            text = "Gemini Floating\n\n1. Beri izin overlay\n2. Isi API Key lalu simpan\n3. Jalankan bubble\n4. Double-tap bubble untuk membuka jendela"
             textSize = 16f
         }
 
@@ -38,6 +42,27 @@ class MainActivity : Activity() {
                         Uri.parse("package:$packageName")
                     )
                 )
+            }
+        }
+
+        val keyLabel = TextView(this).apply {
+            text = "Gemini API Key:"
+            textSize = 14f
+        }
+
+        val keyInput = EditText(this).apply {
+            hint = "Tempel API Key (AIza...)"
+            setSingleLine(true)
+            setText(prefs().getString("api_key", ""))
+        }
+
+        val btnSaveKey = Button(this).apply {
+            text = "Simpan API Key"
+            setOnClickListener {
+                prefs().edit()
+                    .putString("api_key", keyInput.text.toString().trim())
+                    .apply()
+                info.text = "API Key tersimpan. Sekarang jalankan bubble."
             }
         }
 
@@ -63,6 +88,9 @@ class MainActivity : Activity() {
 
         root.addView(info)
         root.addView(btnPerm)
+        root.addView(keyLabel)
+        root.addView(keyInput)
+        root.addView(btnSaveKey)
         root.addView(btnStart)
         root.addView(btnStop)
         setContentView(root)
