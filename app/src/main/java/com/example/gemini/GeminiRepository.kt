@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 object GeminiRepository {
 
@@ -12,10 +13,7 @@ object GeminiRepository {
 
     /**
      * Mengirim prompt ke Gemini dengan mode streaming.
-     * onChunk dipanggil setiap ada potongan teks baru.
-     * onDone dipanggil saat jawaban selesai.
-     * onError dipanggil jika terjadi kesalahan.
-     * Semua callback dipanggil dari background thread, jadi UI harus diperbarui lewat runOnUiThread / post.
+     * Semua callback dipanggil dari background thread.
      */
     fun streamChat(
         apiKey: String,
@@ -27,13 +25,13 @@ object GeminiRepository {
         Thread {
             var conn: HttpURLConnection? = null
             try {
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
                 val url = URL(
-                    "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:streamGenerateContent?alt=sse"
+                    "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:streamGenerateContent?alt=sse&key=$encodedKey"
                 )
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("x-goog-api-key", apiKey)
                     doOutput = true
                     connectTimeout = 15000
                     readTimeout = 60000
