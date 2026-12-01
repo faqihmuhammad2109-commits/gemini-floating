@@ -9,7 +9,7 @@ import java.net.URLEncoder
 object GeminiRepository {
 
     // Ganti nama model di sini kalau suatu saat tidak tersedia lagi
-    private const val MODEL = "gemini-2.5-flash"
+    private const val MODEL = "gemini-3.8-flash"
 
     /**
      * Mengirim prompt ke Gemini dengan mode streaming.
