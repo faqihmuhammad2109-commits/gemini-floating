@@ -4,10 +4,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.IBinder
@@ -20,21 +23,48 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 
 class FloatingOverlayService : Service() {
 
     private lateinit var wm: WindowManager
-    private var bubble: View? = null
-    private var chat: View? = null
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var chatParams: WindowManager.LayoutParams
+    private var bubble: View? = null
+    private var chatView: LinearLayout? = null
+    private var chatShown = false
+    private lateinit var msgBox: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var input: EditText
     private val ui = Handler(Looper.getMainLooper())
 
+    private val colAccent = Color.parseColor("#7C6CFF")
+    private val colUser = Color.parseColor("#4D7C6CFF")
+    private val colAi = Color.parseColor("#26FFFFFF")
+    private val colGlass = Color.parseColor("#B3101018")
+    private val colStroke = Color.parseColor("#33FFFFFF")
+    private val colText = Color.parseColor("#F2F2F7")
+    private val colMuted = Color.parseColor("#9A9AAE")
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(color)
+            if (stroke != null) setStroke(dp(1), stroke)
+        }
+
+    private fun apiKey(): String =
+        getSharedPreferences("gemini_prefs", Context.MODE_PRIVATE).getString("api_key", "") ?: ""
+
+    private fun overlayType() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -59,23 +89,19 @@ class FloatingOverlayService : Service() {
         startForeground(1, notif)
     }
 
-    private fun overlayType() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-
-    // ---------- API KEY ----------
-    private fun apiKey(): String =
-        getSharedPreferences("gemini_prefs", Context.MODE_PRIVATE).getString("api_key", "") ?: ""
-
     // ---------- BUBBLE ----------
     private fun createBubble() {
-        val size = dp(56)
+        val size = dp(60)
         val view = TextView(this).apply {
             text = "G"
-            textSize = 22f
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#6C5CE7"))
+                setColor(colAccent)
+                setStroke(dp(2), Color.parseColor("#66FFFFFF"))
             }
         }
 
@@ -144,16 +170,28 @@ class FloatingOverlayService : Service() {
 
     // ---------- CHAT WINDOW ----------
     private fun showChat() {
-        if (chat != null) return
+        if (chatView == null) buildChat()
+        if (!chatShown) {
+            wm.addView(chatView, chatParams)
+            chatShown = true
+        }
         bubble?.visibility = View.GONE
+        input.requestFocus()
+    }
 
+    private fun hideChat() {
+        if (chatShown) {
+            wm.removeView(chatView)
+            chatShown = false
+        }
+        bubble?.visibility = View.VISIBLE
+    }
+
+    private fun buildChat() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#E61E1E2E"))
-            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(colGlass, 24, colStroke)
         }
 
         // Header (bisa digeser)
@@ -161,139 +199,31 @@ class FloatingOverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(this).apply {
-            text = "Gemini Floating"
-            setTextColor(Color.WHITE)
-            textSize = 16f
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        titleCol.addView(TextView(this).apply {
+            text = "Gemini"
+            setTextColor(colText)
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "Asisten floating"
+            setTextColor(colMuted)
+            textSize = 11f
+        })
         val minimize = TextView(this).apply {
             text = "—"
-            setTextColor(Color.WHITE)
-            textSize = 22f
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setTextColor(colText)
+            textSize = 20f
+            setPadding(dp(10), 0, dp(6), 0)
             setOnClickListener { hideChat() }
         }
-        header.addView(title)
+        header.addView(titleCol)
         header.addView(minimize)
 
-        // Area percakapan
-        val answerText = TextView(this).apply {
-            text = if (apiKey().isEmpty())
-                "API Key belum diisi. Buka aplikasi Gemini Floating dan isi key dulu."
-            else "Ketik pertanyaan lalu tekan Kirim."
-            setTextColor(Color.parseColor("#DDDDDD"))
-            textSize = 14f
-        }
-        val scroll = ScrollView(this).apply {
-            addView(answerText)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(260)
-            )
-        }
-
-        // Input dan tombol kirim
-        val inputRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val input = EditText(this).apply {
-            hint = "Ketik di sini..."
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            maxLines = 4
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val send = TextView(this).apply {
-            text = "Kirim"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#6C5CE7"))
-            }
-        }
-        inputRow.addView(input)
-        inputRow.addView(send)
-
-        val opacityLabel = TextView(this).apply {
-            text = "Transparansi"
-            setTextColor(Color.GRAY)
-            textSize = 12f
-        }
-        val seek = SeekBar(this).apply {
-            max = 70
-            progress = 70
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                    root.alpha = (30 + p) / 100f
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-        }
-
-        // Fungsi kirim
-        val doSend = {
-            val prompt = input.text.toString().trim()
-            val key = apiKey()
-            if (prompt.isNotEmpty()) {
-                if (key.isEmpty()) {
-                    answerText.text = "API Key belum diisi. Buka aplikasi Gemini Floating dan isi key dulu."
-                } else {
-                    input.setText("")
-                    answerText.text = "Kamu: $prompt\n\nGemini: "
-                    val sb = StringBuilder()
-                    GeminiRepository.streamChat(
-                        apiKey = key,
-                        prompt = prompt,
-                        onChunk = { chunk ->
-                            sb.append(chunk)
-                            ui.post {
-                                answerText.text = "Kamu: $prompt\n\nGemini: $sb"
-                                scroll.fullScroll(View.FOCUS_DOWN)
-                            }
-                        },
-                        onDone = { ui.post { scroll.fullScroll(View.FOCUS_DOWN) } },
-                        onError = { msg ->
-                            ui.post { answerText.text = "Error: $msg" }
-                        }
-                    )
-                }
-            }
-        }
-        send.setOnClickListener { doSend() }
-        input.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                doSend()
-                true
-            } else false
-        }
-
-        root.addView(header)
-        root.addView(scroll)
-        root.addView(inputRow)
-        root.addView(opacityLabel)
-        root.addView(seek)
-
-        chatParams = WindowManager.LayoutParams(
-            dp(320), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(20)
-            y = dp(100)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
-        }
-
-        // Geser jendela lewat header
-        var sx = 0
-        var sy = 0
-        var tx = 0f
-        var ty = 0f
         header.setOnTouchListener { _, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -309,19 +239,215 @@ class FloatingOverlayService : Service() {
             false
         }
 
-        chat = root
-        wm.addView(root, chatParams)
-        input.requestFocus()
+        // Chip perintah cepat
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(
+            "Ringkas" to "Ringkas teks berikut:\n",
+            "Terjemahkan" to "Terjemahkan teks berikut (ke Inggris jika sudah Indonesia, sebaliknya ke Indonesia):\n",
+            "Jelaskan" to "Jelaskan dengan bahasa sederhana:\n",
+            "Perbaiki kode" to "Perbaiki kode berikut dan jelaskan kesalahannya:\n"
+        ).forEach { (label, prefix) ->
+            chipRow.addView(makeChip(label) {
+                input.setText(prefix)
+                input.setSelection(prefix.length)
+                input.requestFocus()
+            })
+        }
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        // Area pesan
+        msgBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(msgBox)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(280)
+            ).apply { topMargin = dp(8) }
+        }
+        addBubble("Halo! Pilih cepat di atas atau ketik pertanyaanmu.", false)
+
+        // Input dan tombol kirim
+        input = EditText(this).apply {
+            hint = "Tulis sesuatu..."
+            setHintTextColor(colMuted)
+            setTextColor(colText)
+            textSize = 15f
+            background = rounded(Color.parseColor("#26FFFFFF"), 18)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            maxLines = 4
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val send = TextView(this).apply {
+            text = "➤"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colAccent)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(8) }
+            setOnClickListener { sendMessage() }
+        }
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                sendMessage()
+                true
+            } else false
+        }
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(input)
+            addView(send)
+        }
+
+        // Transparansi (minimal 30%)
+        val opacityLabel = TextView(this).apply {
+            text = "Transparansi"
+            setTextColor(colMuted)
+            textSize = 11f
+        }
+        val seek = SeekBar(this).apply {
+            min = 30
+            max = 100
+            progress = 85
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    root.alpha = p / 100f
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        root.alpha = 0.85f
+
+        root.addView(header)
+        root.addView(chipScroll)
+        root.addView(scroll)
+        root.addView(inputRow)
+        root.addView(opacityLabel)
+        root.addView(seek)
+
+        chatParams = WindowManager.LayoutParams(
+            dp(330), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
+            y = dp(90)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        }
+        chatView = root
     }
 
-    private fun hideChat() {
-        chat?.let { wm.removeView(it) }
-        chat = null
-        bubble?.visibility = View.VISIBLE
+    // Variabel untuk geser jendela lewat header
+    private var sx = 0
+    private var sy = 0
+    private var tx = 0f
+    private var ty = 0f
+
+    private fun makeChip(label: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            setTextColor(colText)
+            textSize = 13f
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = rounded(colAi, 16, colStroke)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(6) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun addBubble(msg: String, isUser: Boolean): TextView {
+        val tv = TextView(this).apply {
+            text = msg
+            textSize = 14f
+            setTextColor(colText)
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = rounded(if (isUser) colUser else colAi, 16)
+            maxWidth = dp(250)
+            if (!isUser) {
+                setOnLongClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("gemini", this.text))
+                    Toast.makeText(this@FloatingOverlayService, "Disalin", Toast.LENGTH_SHORT).show()
+                    true
+                }
+            }
+        }
+        msgBox.addView(
+            tv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = if (isUser) Gravity.END else Gravity.START
+                topMargin = dp(6)
+            }
+        )
+        scrollDown()
+        return tv
+    }
+
+    private fun scrollDown() {
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun sendMessage() {
+        val prompt = input.text.toString().trim()
+        if (prompt.isEmpty()) return
+        val key = apiKey()
+        if (key.isEmpty()) {
+            addBubble("API Key belum diisi. Buka aplikasi dan simpan key dulu.", false)
+                .setTextColor(Color.parseColor("#FF8A8A"))
+            return
+        }
+        input.setText("")
+        addBubble(prompt, true)
+        val aiBubble = addBubble("…", false)
+        val sb = StringBuilder()
+
+        GeminiRepository.streamChat(
+            apiKey = key,
+            prompt = prompt,
+            onChunk = { chunk ->
+                sb.append(chunk)
+                ui.post {
+                    aiBubble.text = sb.toString()
+                    scrollDown()
+                }
+            },
+            onDone = {
+                ui.post {
+                    if (sb.isEmpty()) aiBubble.text = "(Tidak ada jawaban)"
+                    scrollDown()
+                }
+            },
+            onError = { msg ->
+                ui.post {
+                    aiBubble.text = "⚠ $msg"
+                    aiBubble.setTextColor(Color.parseColor("#FF8A8A"))
+                    scrollDown()
+                }
+            }
+        )
     }
 
     override fun onDestroy() {
-        chat?.let { wm.removeView(it) }
+        if (chatShown) wm.removeView(chatView)
         bubble?.let { wm.removeView(it) }
         super.onDestroy()
     }
