@@ -9,15 +9,19 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 
@@ -28,6 +32,7 @@ class FloatingOverlayService : Service() {
     private var chat: View? = null
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var chatParams: WindowManager.LayoutParams
+    private val ui = Handler(Looper.getMainLooper())
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -55,6 +60,10 @@ class FloatingOverlayService : Service() {
     }
 
     private fun overlayType() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
+    // ---------- API KEY ----------
+    private fun apiKey(): String =
+        getSharedPreferences("gemini_prefs", Context.MODE_PRIVATE).getString("api_key", "") ?: ""
 
     // ---------- BUBBLE ----------
     private fun createBubble() {
@@ -168,17 +177,46 @@ class FloatingOverlayService : Service() {
         header.addView(title)
         header.addView(minimize)
 
-        val body = TextView(this).apply {
-            text = "Tahap 1 berhasil.\nChat Gemini ditambahkan di tahap 2."
+        // Area percakapan
+        val answerText = TextView(this).apply {
+            text = if (apiKey().isEmpty())
+                "API Key belum diisi. Buka aplikasi Gemini Floating dan isi key dulu."
+            else "Ketik pertanyaan lalu tekan Kirim."
             setTextColor(Color.parseColor("#DDDDDD"))
-            setPadding(0, dp(12), 0, dp(12))
+            textSize = 14f
+        }
+        val scroll = ScrollView(this).apply {
+            addView(answerText)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(260)
+            )
         }
 
+        // Input dan tombol kirim
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val input = EditText(this).apply {
             hint = "Ketik di sini..."
             setHintTextColor(Color.GRAY)
             setTextColor(Color.WHITE)
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            maxLines = 4
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val send = TextView(this).apply {
+            text = "Kirim"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#6C5CE7"))
+            }
+        }
+        inputRow.addView(input)
+        inputRow.addView(send)
 
         val opacityLabel = TextView(this).apply {
             text = "Transparansi"
@@ -197,14 +235,51 @@ class FloatingOverlayService : Service() {
             })
         }
 
+        // Fungsi kirim
+        val doSend = {
+            val prompt = input.text.toString().trim()
+            val key = apiKey()
+            if (prompt.isNotEmpty()) {
+                if (key.isEmpty()) {
+                    answerText.text = "API Key belum diisi. Buka aplikasi Gemini Floating dan isi key dulu."
+                } else {
+                    input.setText("")
+                    answerText.text = "Kamu: $prompt\n\nGemini: "
+                    val sb = StringBuilder()
+                    GeminiRepository.streamChat(
+                        apiKey = key,
+                        prompt = prompt,
+                        onChunk = { chunk ->
+                            sb.append(chunk)
+                            ui.post {
+                                answerText.text = "Kamu: $prompt\n\nGemini: $sb"
+                                scroll.fullScroll(View.FOCUS_DOWN)
+                            }
+                        },
+                        onDone = { ui.post { scroll.fullScroll(View.FOCUS_DOWN) } },
+                        onError = { msg ->
+                            ui.post { answerText.text = "Error: $msg" }
+                        }
+                    )
+                }
+            }
+        }
+        send.setOnClickListener { doSend() }
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                doSend()
+                true
+            } else false
+        }
+
         root.addView(header)
-        root.addView(body)
-        root.addView(input)
+        root.addView(scroll)
+        root.addView(inputRow)
         root.addView(opacityLabel)
         root.addView(seek)
 
         chatParams = WindowManager.LayoutParams(
-            dp(300), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+            dp(320), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
